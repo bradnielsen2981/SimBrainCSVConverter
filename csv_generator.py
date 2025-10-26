@@ -26,10 +26,12 @@ class GridApp:
             self.buttons.append(row)
 
         # --- Control buttons and labels below the grid ---
-        self.button_digitise = tk.Button(root, text="Digitise", command=self.digitise)
-        self.button_digitise.grid(row=1, column=0, columnspan=8, pady=10)
+        # Removed Digitise button as per request
+        # self.button_digitise = tk.Button(root, text="Digitise", command=self.digitise)
+        # self.button_digitise.grid(row=1, column=0, columnspan=8, pady=10)
 
-        self.button_clear = tk.Button(root, text="Clear File", command=self.clear_file)
+        # Change Clear File to Delete Frame
+        self.button_clear = tk.Button(root, text="Delete Frame", command=self.delete_frame)
         self.button_clear.grid(row=2, column=0, columnspan=8, pady=5)
 
         self.label_index = tk.Label(root, text="Grid: 0/0")
@@ -82,45 +84,6 @@ class GridApp:
             # Update the output text area whenever a button is toggled
             self.set_output_text(self.get_flat_grid_from_buttons())
 
-    def digitise(self):
-        if self.is_preview_mode:
-            return
-
-        # Save the current grid to the CSV file
-        row = [1 if btn["bg"] == "green" else 0 for row in self.buttons for btn in row]
-        with open("output.csv", "a", newline="") as file:
-            writer = csv.writer(file)
-            writer.writerow(row)
-
-        # Update the saved grids and current index
-        if self.current_index == len(self.saved_grids) - 1:
-            self.saved_grids.append(row)
-        else:
-            self.saved_grids[self.current_index] = row
-
-        # Create and switch to a new empty grid
-        new_grid = [0] * 64
-        self.saved_grids.append(new_grid)
-        self.current_index += 1
-        self.load_grid(new_grid)
-
-        # Update the grid display; load_grid already updates the text area
-        self.update_grid_display()
-
-    def clear_file(self):
-        with open("output.csv", "w", newline="") as file:
-            file.truncate(0)
-        self.saved_grids = []
-        self.current_index = -1
-        self.clear_grid()
-        self.exit_preview_mode()
-        self.current_index = len(self.saved_grids) - 1
-        self.update_grid_display()
-        self.textbox_output.config(state="normal")
-        self.textbox_output.delete("1.0", "end")
-        self.textbox_output.insert("1.0", "Output will appear here...")
-        self.textbox_output.config(state="disabled")
-
     def clear_grid(self):
         for row in self.buttons:
             for btn in row:
@@ -135,7 +98,7 @@ class GridApp:
         # Update button states based on preview mode and available grids
         has_grids = total_grids > 0
         self.button_prev.config(state="normal" if has_grids and self.current_index > 0 else "disabled")
-        # Always allow Next; when at last frame it will create a new frame and append to CSV
+        # Always allow Next; when at last frame it will digitise current and create a new frame
         self.button_next.config(state="normal")
         self.button_delete.config(state="normal" if self.is_preview_mode and has_grids else "disabled")
         self.button_exit_preview.config(state="normal" if self.is_preview_mode else "disabled")
@@ -151,35 +114,73 @@ class GridApp:
             self.current_index += 1
             self.load_grid(self.saved_grids[self.current_index])
         else:
-            # Create a new empty grid if at the last frame
+            # At the last frame: digitise (save) the current frame, then create a new empty frame
+            current_row = self.get_flat_grid_from_buttons()
+            if 0 <= self.current_index < len(self.saved_grids):
+                self.saved_grids[self.current_index] = current_row
+            else:
+                # No frames yet, start with this row
+                self.saved_grids.append(current_row)
+                self.current_index = len(self.saved_grids) - 1
+            # Persist current frames to CSV
+            self.rewrite_csv_file()
+            # Now create a new empty frame and append to memory and CSV
             new_grid = [0] * 64
             self.saved_grids.append(new_grid)
-            self.current_index += 1
-            self.load_grid(new_grid)
-            # Persist the new frame to the CSV file as 0s
             try:
                 with open("output.csv", "a", newline="") as file:
                     writer = csv.writer(file)
                     writer.writerow(new_grid)
             except Exception as e:
                 print(f"Error writing new frame to CSV: {e}")
+            self.current_index += 1
+            self.load_grid(new_grid)
         self.update_grid_display()
 
     def enter_preview_mode(self):
         self.is_preview_mode = True
         self.label_preview.config(text="PREVIEW MODE")
-        self.button_digitise.config(state="disabled")
         self.update_grid_display()
 
     def exit_preview_mode(self):
         self.is_preview_mode = False
         self.label_preview.config(text="")
-        self.button_digitise.config(state="normal")
         self.clear_grid()
         # Reflect the cleared grid in the output text area
         self.set_output_text([0] * 64)
         if len(self.saved_grids) > 0:
             self.current_index = len(self.saved_grids) - 1
+        self.update_grid_display()
+
+    def delete_frame(self):
+        """Delete the current frame and move to the previous frame. If none, stay at frame 0 with an empty frame."""
+        # No frames yet: ensure an empty frame exists at index 0
+        if len(self.saved_grids) == 0:
+            self.saved_grids = [[0] * 64]
+            self.current_index = 0
+            self.load_grid(self.saved_grids[self.current_index])
+            self.rewrite_csv_file()
+            self.update_grid_display()
+            return
+
+        if self.current_index == 0:
+            # Deleting first frame: replace it with an empty frame and keep index at 0
+            del self.saved_grids[0]
+            self.saved_grids.insert(0, [0] * 64)
+            self.current_index = 0
+        else:
+            # Delete current and go back to previous frame
+            del self.saved_grids[self.current_index]
+            self.current_index -= 1
+
+        # If after deletion there are no frames (edge case), create an empty one at index 0
+        if len(self.saved_grids) == 0:
+            self.saved_grids = [[0] * 64]
+            self.current_index = 0
+
+        # Persist updated frames and update UI
+        self.rewrite_csv_file()
+        self.load_grid(self.saved_grids[self.current_index])
         self.update_grid_display()
 
     def delete_current_grid(self):
@@ -224,12 +225,18 @@ class GridApp:
                 self.current_index = 0
                 self.load_grid(self.saved_grids[self.current_index])
             else:
-                self.show_next_grid()  # Create the first grid if none exist
+                # Initialize with a single empty frame without advancing
+                self.saved_grids = [[0] * 64]
+                self.current_index = 0
+                self.load_grid(self.saved_grids[self.current_index])
             
             self.update_grid_display()
         except FileNotFoundError:
-            # File doesn't exist yet, create the first grid
-            self.show_next_grid()
+            # File doesn't exist yet, initialize with a single empty frame
+            self.saved_grids = [[0] * 64]
+            self.current_index = 0
+            self.load_grid(self.saved_grids[self.current_index])
+            self.update_grid_display()
         except Exception as e:
             print(f"Error loading existing data: {e}")
 
